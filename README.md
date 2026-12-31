@@ -73,6 +73,25 @@ A field of another package is reported once per package, at the place that leads
 `json` is `encoding/json/v2` here and `jsonv1` is `encoding/json`. `-skip nil,order` leaves kinds out,
 for example those that you have already decided to keep with an option.
 
+## Fixing omitempty
+
+`jsonv2-check -fix ./...` rewrites the tags where one option means the same in both versions, so you can do
+it before the switch and v1 keeps writing what it wrote:
+
+| Field | `omitempty` becomes |
+|---|---|
+| a number, a boolean, a pointer or an interface | `omitzero` |
+| a struct, or an array with a marshal method | nothing, because v1 never left it out |
+
+Only a field with an `omitempty` finding changes. Left alone are fields whose type is a type parameter, and
+numbers and pointers with an `IsZero` method, because `omitzero` asks it: a `*time.Time` to the zero time is
+written with `omitempty` and left out with `omitzero`. The tests encode values of 20,000 random types with the
+old and the new tag to check that v1 writes the same.
+
+With `-fix` the tool shows no findings and exits with 0, so run it again without.
+
+`-diff -fix` shows the changes and writes nothing.
+
 ## What it cannot see
 
 These depend on the data and not on a type, so expect them at every call:

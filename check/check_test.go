@@ -25,6 +25,47 @@ func TestReports(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), Analyzer, "calls")
 }
 
+// TestFix compares with fix.go.golden. What is not a number, a boolean, a pointer, an interface or a
+// struct is left alone, and so is a type that says itself what zero is.
+func TestFix(t *testing.T) {
+	analysistest.RunWithSuggestedFixes(noComments{t}, analysistest.TestData(), Analyzer, "fix")
+}
+
+// TestFixKeepsV1 checks that the new tag changes nothing for the code that still uses v1.
+func TestFixKeepsV1(t *testing.T) {
+	pass, basic := pool(t)
+	rnd := rand.New(rand.NewPCG(3, 4))
+	fixed := 0
+	for range 20_000 {
+		typ := randomType(rnd, pass.Pkg, basic, 0)
+		omitZero := rnd.IntN(4) == 0
+		tag := "json:\"a,omitempty\""
+		if omitZero {
+			tag = "json:\"a,omitzero,omitempty\""
+		}
+		with, ok := insteadOfOmitEmpty(typ.types, omitZero)
+		if !ok {
+			continue
+		}
+		fixed++
+		of := func(tag string) reflect.Type {
+			return reflect.StructOf([]reflect.StructField{{Name: "A", Type: typ.reflect, Tag: reflect.StructTag(tag)}})
+		}
+		for range 5 {
+			v := reflect.New(of(tag)).Elem()
+			fill(rnd, v)
+			b1, err1 := jsonv1.Marshal(v.Interface())
+			b2, err2 := jsonv1.Marshal(v.Convert(of(strings.Replace(tag, ",omitempty", with, 1))).Interface())
+			if (err1 == nil) != (err2 == nil) || !bytes.Equal(b1, b2) {
+				t.Fatalf("%v with %q instead of omitempty: %s %v is now %s %v", typ.reflect, with, b1, err1, b2, err2)
+			}
+		}
+	}
+	if fixed < 1000 {
+		t.Errorf("only %d types with a fix", fixed)
+	}
+}
+
 // keeps is, for each kind, what the messages and the README say brings the v1 behavior back.
 var keeps = map[string]json.Options{
 	Nil:       json.JoinOptions(json.FormatNilSliceAsNull(true), json.FormatNilMapAsNull(true)),
@@ -305,6 +346,15 @@ func TestSkip(t *testing.T) {
 	slices.Sort(got)
 	if want := []string{Case, Duration, Invalid, Method, Method, OmitEmpty, OmitEmpty, Unknown}; !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+// noComments ignores only the reports that fix.go has no comments for.
+type noComments struct{ t *testing.T }
+
+func (n noComments) Errorf(format string, args ...any) {
+	if !strings.Contains(format, "unexpected diagnostic") && !strings.Contains(fmt.Sprintf(format, args...), "unexpected diagnostic") {
+		n.t.Errorf(format, args...)
 	}
 }
 
