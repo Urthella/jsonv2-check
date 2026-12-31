@@ -125,8 +125,12 @@ are only in the fixed cases.
 ## Development
 
 ```sh
-nix develop   # or any Go 1.27
+nix develop   # or Go 1.27.2 or later
 go test ./...
 ```
+
+The tool runs with any Go 1.27, but one test fails before 1.27.2: `encoding/json` itself then called `MarshalText` on
+map keys that are strings, which no other version of v1 does
+([fixed in September 2026](https://github.com/golang/go/commit/1cfd8f011)).
 
 MIT
