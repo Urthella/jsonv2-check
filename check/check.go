@@ -50,6 +50,7 @@ func init() {
 
 type checker struct {
 	pass    *analysis.Pass
+	tags    map[token.Pos]*ast.BasicLit // of the fields in this package
 	skip    []string
 	seen    map[visit]bool
 	found   map[finding]bool
@@ -84,12 +85,13 @@ const (
 type place struct {
 	pos     token.Pos
 	name    string
+	fix     *analysis.SuggestedFix
 	foreign bool // a field of another package, reported where the walk began, and once
 	depth   int  // how deep inside this place, because a type can hold itself
 }
 
 func run(pass *analysis.Pass) (any, error) {
-	c := &checker{pass: pass, seen: map[visit]bool{}, found: map[finding]bool{}}
+	c := &checker{pass: pass, tags: map[token.Pos]*ast.BasicLit{}, seen: map[visit]bool{}, found: map[finding]bool{}}
 	for k := range strings.SplitSeq(skip, ",") {
 		if k = strings.TrimSpace(k); k == "" {
 			continue
@@ -100,6 +102,11 @@ func run(pass *analysis.Pass) (any, error) {
 	}
 
 	in := inspector.New(pass.Files)
+	for n := range in.PreorderSeq((*ast.Field)(nil)) {
+		if f := n.(*ast.Field); f.Tag != nil && len(f.Names) == 1 {
+			c.tags[f.Names[0].Pos()] = f.Tag
+		}
+	}
 	// Calls first: they know whether the value is addressable and whether it is read or written.
 	followed := map[*ast.Ident]bool{}
 	for n := range in.PreorderSeq((*ast.CallExpr)(nil)) {
@@ -180,7 +187,11 @@ func (c *checker) report(kind string, at place, format string, args ...any) {
 		return
 	}
 	c.found[f] = true
-	c.pass.Report(analysis.Diagnostic{Pos: at.pos, Category: kind, Message: at.name + ": " + fmt.Sprintf(format, args...) + " [" + kind + "]"})
+	d := analysis.Diagnostic{Pos: at.pos, Category: kind, Message: at.name + ": " + fmt.Sprintf(format, args...) + " [" + kind + "]"}
+	if at.fix != nil {
+		d.SuggestedFixes = []analysis.SuggestedFix{*at.fix}
+	}
+	c.pass.Report(d)
 }
 
 func (c *checker) reportUnknown() {
@@ -327,6 +338,8 @@ func (c *checker) structType(s *types.Struct, name string, root token.Pos, x ctx
 		}
 		omitZero := tag.omitZero && !hasIsZero(f.Type()) // for the zero value, and not for what a method says
 		if tag.omitEmpty && x.write {
+			at := at
+			at.fix = c.fixOmitEmpty(f, tag)
 			c.omitEmpty(f.Type(), at, omitZero)
 		}
 		c.value(f.Type(), at, root, x, tag.omitEmpty || omitZero)
